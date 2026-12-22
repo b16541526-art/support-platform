@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OmniSupport — Multi-Tenant Support App</title>
+  <style>
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; background: #0f172a; color: #f8fafc; min-height: 100vh; display: flex; flex-direction: column; }
+    header { background: #1e293b; padding: 14px 18px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; border-bottom: 1px solid #334155; }
+    .brand { font-weight: 700; font-size: 1.1rem; color: #38bdf8; }
+    .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    select, button, input { padding: 8px 12px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #f8fafc; font-size: 0.9rem; }
+    button { background: #0284c7; border: none; font-weight: 600; cursor: pointer; }
+    button:hover { background: #0369a1; }
+    .badge { font-size: 0.75rem; padding: 4px 8px; border-radius: 999px; background: #10b981; color: #052e16; font-weight: 700; }
+    main { flex: 1; display: grid; grid-template-columns: 1fr; gap: 16px; padding: 16px; max-width: 1100px; width: 100%; margin: 0 auto; }
+    @media (min-width: 768px) { main { grid-template-columns: 320px 1fr; } }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 16px; display: flex; flex-direction: column; }
+    .card h2 { margin: 0 0 12px 0; font-size: 1rem; color: #cbd5e1; }
+    .ticket { padding: 10px 12px; border-radius: 8px; background: #0f172a; margin-bottom: 8px; cursor: pointer; border: 1px solid transparent; }
+    .ticket.active { border-color: #38bdf8; background: #172554; }
+    .ticket-top { display: flex; justify-content: space-between; font-size: 0.85rem; font-weight: 600; }
+    .ticket-sub { font-size: 0.8rem; color: #94a3b8; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .chat-log { flex: 1; min-height: 260px; max-height: 420px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 8px 0; }
+    .msg { max-width: 82%; padding: 10px 12px; border-radius: 12px; font-size: 0.9rem; line-height: 1.4; }
+    .msg.customer { align-self: flex-start; background: #334155; }
+    .msg.agent { align-self: flex-end; background: #0284c7; }
+    .msg.ai { align-self: flex-end; background: #065f46; border: 1px solid #10b981; }
+    .msg small { display: block; font-size: 0.7rem; opacity: 0.8; margin-bottom: 2px; }
+    .composer { display: flex; gap: 8px; margin-top: 12px; }
+    .composer input { flex: 1; }
+    /* Floating Customer Chat Widget */
+    #widget-btn { position: fixed; bottom: 20px; right: 20px; border-radius: 999px; padding: 14px 18px; box-shadow: 0 10px 25px rgba(0,0,0,0.4); background: #38bdf8; color: #0f172a; font-weight: 700; z-index: 50; }
+    #widget-box { position: fixed; bottom: 76px; right: 20px; width: 310px; max-width: calc(100vw - 40px); background: #1e293b; border: 1px solid #38bdf8; border-radius: 14px; box-shadow: 0 14px 35px rgba(0,0,0,0.5); display: none; flex-direction: column; overflow: hidden; z-index: 50; }
+    #widget-box header { padding: 10px 14px; background: #0284c7; }
+    #widget-log { height: 210px; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+    #widget-form { display: flex; gap: 6px; padding: 10px; border-top: 1px solid #334155; }
+    #widget-form input { flex: 1; }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="brand">OmniSupport Dashboard</div>
+  <div class="controls">
+    <select id="tenantSelect" onchange="switchTenant()">
+      <option value="acme">Tenant: Acme Corp</option>
+      <option value="calgary-coffee">Tenant: Calgary Coffee Co.</option>
+    </select>
+    <span class="badge" id="planBadge">Stripe: Pro Active</span>
+    <button onclick="simulateLogin()">Agent JWT Login</button>
+  </div>
+</header>
+
+<main>
+  <section class="card">
+    <h2>Active Conversations</h2>
+    <div id="ticketList"></div>
+  </section>
+
+  <section class="card">
+    <h2 id="chatTitle">Select a conversation</h2>
+    <div class="chat-log" id="agentChatLog"></div>
+    <form class="composer" onsubmit="sendAgentReply(event)">
+      <input id="agentInput" type="text" placeholder="Type an agent reply..." required />
+      <button type="submit">Send</button>
+    </form>
+  </section>
+</main>
+
+<button id="widget-btn" onclick="toggleWidget()">💬 Test Chat Widget</button>
+
+<div id="widget-box">
+  <header>
+    <strong style="font-size:0.9rem;">Customer Chat Widget</strong>
+    <button onclick="toggleWidget()" style="padding:2px 8px;background:rgba(0,0,0,0.2);">✕</button>
+  </header>
+  <div id="widget-log"></div>
+  <form id="widget-form" onsubmit="sendCustomerMessage(event)">
+    <input id="widgetInput" type="text" placeholder="Ask about hours, pricing..." required />
+    <button type="submit">Send</button>
+  </form>
+</div>
+
+<script>
+  const defaultData = {
+    acme: {
+      plan: "Stripe: Pro Active",
+      tickets: [
+        {
+          id: 1,
+          customer: "Jordan Lee",
+          channel: "Web Widget",
+          messages: [
+            { sender: "customer", text: "Hi, what are your business hours?" },
+            { sender: "ai", text: "We are open Monday–Friday, 9am–5pm." }
+          ]
+        }
+      ]
+    },
+    "calgary-coffee": {
+      plan: "Stripe: Starter Active",
+      tickets: [
+        {
+          id: 101,
+          customer: "Sam Patel",
+          channel: "SMS Webhook",
+          messages: [
+            { sender: "customer", text: "Do you have pricing for wholesale?" },
+            { sender: "ai", text: "Check our pricing page for current wholesale plans!" }
+          ]
+        }
+      ]
+    }
+  };
+
+  let state = JSON.parse(localStorage.getItem("omnisupport_v1")) || defaultData;
+  let currentTenant = "acme";
+  let activeTicketId = state[currentTenant].tickets[0].id;
+
+  function save() {
+    localStorage.setItem("omnisupport_v1", JSON.stringify(state));
+  }
+
+  function autoReplyFor(text) {
+    const t = text.toLowerCase();
+    if (t.includes("hour") || t.includes("open")) return "We are open Monday–Friday, 9am–5pm.";
+    if (t.includes("price") || t.includes("pricing") || t.includes("cost")) return "Plans start at $29/mo with Stripe billing.";
+    if (t.includes("refund")) return "I've flagged this for a billing agent to review your refund.";
+    return "Thanks for reaching out! An agent has received your message.";
+  }
+
+  function switchTenant() {
+    currentTenant = document.getElementById("tenantSelect").value;
+    activeTicketId = state[currentTenant].tickets[0]?.id || null;
+    render();
+  }
+
+  function simulateLogin() {
+    const fakeJwt = btoa(JSON.stringify({ tenant: currentTenant, role: "agent", iat: Date.now() }));
+    alert("Authenticated!\nJWT stored for tenant: " + currentTenant + "\n\nToken preview: " + fakeJwt.slice(0, 28) + "...");
+  }
+
+  function render() {
+    const tenant = state[currentTenant];
+    document.getElementById("planBadge").textContent = tenant.plan;
+
+    const list = document.getElementById("ticketList");
+    list.innerHTML = "";
+    tenant.tickets.forEach(t => {
+      const last = t.messages[t.messages.length - 1]?.text || "";
+      const div = document.createElement("div");
+      div.className = "ticket" + (t.id === activeTicketId ? " active" : "");
+      div.onclick = () => { activeTicketId = t.id; render(); };
+      div.innerHTML = `<div class="ticket-top"><span>${t.customer}</span><span>${t.channel}</span></div><div class="ticket-sub">${last}</div>`;
+      list.appendChild(div);
+    });
+
+    const ticket = tenant.tickets.find(t => t.id === activeTicketId);
+    const log = document.getElementById("agentChatLog");
+    const wLog = document.getElementById("widget-log");
+    log.innerHTML = "";
+    wLog.innerHTML = "";
+
+    if (!ticket) {
+      document.getElementById("chatTitle").textContent = "No active conversation";
+      return;
+    }
+    document.getElementById("chatTitle").textContent = `${ticket.customer} — ${ticket.channel}`;
+
+    ticket.messages.forEach(m => {
+      const el = document.createElement("div");
+      el.className = `msg ${m.sender}`;
+      const label = m.sender === "ai" ? "AI Auto-Responder" : (m.sender === "agent" ? "Agent" : ticket.customer);
+      el.innerHTML = `<small>${label}</small>${m.text}`;
+      log.appendChild(el);
+      wLog.appendChild(el.cloneNode(true));
+    });
+
+    log.scrollTop = log.scrollHeight;
+    wLog.scrollTop = wLog.scrollHeight;
+  }
+
+  function sendAgentReply(e) {
+    e.preventDefault();
+    const input = document.getElementById("agentInput");
+    const ticket = state[currentTenant].tickets.find(t => t.id === activeTicketId);
+    if (!ticket) return;
+    ticket.messages.push({ sender: "agent", text: input.value.trim() });
+    input.value = "";
+    save();
+    render();
+  }
+
+  function sendCustomerMessage(e) {
+    e.preventDefault();
+    const input = document.getElementById("widgetInput");
+    const text = input.value.trim();
+    const ticket = state[currentTenant].tickets.find(t => t.id === activeTicketId);
+    if (!ticket) return;
+    ticket.messages.push({ sender: "customer", text });
+    ticket.messages.push({ sender: "ai", text: autoReplyFor(text) });
+    input.value = "";
+    save();
+    render();
+  }
+
+  function toggleWidget() {
+    const box = document.getElementById("widget-box");
+    box.style.display = box.style.display === "flex" ? "none" : "flex";
+  }
+
+  render();
+</script>
+</body>
+</html>
